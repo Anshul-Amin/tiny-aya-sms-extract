@@ -46,7 +46,7 @@ We ask whether a small open model, fine-tuned once on a free GPU, can do this jo
 (2) A fine-tuned Tiny Aya \citep{tinyaya2026} that beats regex, zero-shot and few-shot baselines by large, significant margins, with an ablation isolating the robustness data (\S\ref{sec:results}).
 (3) Stage 2 evidence: fact-checked LLM-rewritten training data, test sets rephrased by a different model family, 500 unrelated texts and a comparison with 70B and 111B models (\S\ref{sec:results}).
 (4) Circuit-aware mixed-precision versions for 2/4/8/16 GB GPUs built with CircuitKIT \citep{circuitkit2026} (\S\ref{sec:quant}).
-(5) A fully reproducible pipeline on Lexsi toolkits \citep{lexsikits2026}, with all data, adapters and predictions public.
+(5) A fully reproducible pipeline on Lexsi toolkits (CuratorKIT, AlignTune, AuditKIT, CircuitKIT, SafeTune; \citealp{curatorkit2026,aligntune2026,auditkit2026,circuitkit2026,seth2026safetune}), with all data, adapters and predictions public.
 
 \section{Related Work}
 \textbf{Small fine-tuned vs.\ large prompted models.} Task-specific LoRA \citep{hu2022lora} adapters of small open models often match or beat much larger prompted models on narrow tasks \citep{zhao2024loraland}. Structured outputs can also be enforced by constrained decoding \citep{geng2023grammar}; we instead train the model to produce the schema and measure validity.
@@ -68,7 +68,7 @@ JSON: {"is_transaction": true, "type": "debit", "amount": 349.0, "currency": "IN
 
 \textbf{Splits.} \textit{Seen formats} (300) and \textit{unseen formats} (300; one template per family and language never appears in training), a dev set (120) and a \textit{hand-written} set of 44 realistic, messy messages that was never used for any decision.
 
-\textbf{Stage 2 data (v3).} Each training SMS is rewritten once by Aya Expanse 32B \citep{dang2024ayaexpanse} through CuratorKIT's LLM backend, in a randomly chosen bank style. A rewrite keeps the source's gold label only if it passes four checks: hygiene (no links or placeholders, not a duplicate of any SMS in any split), language (script preserved), \emph{facts} (every non-null gold value is still present and no new number appears) and \emph{meaning} (a rule-based reading agrees on transaction, direction and status). Table~\ref{tab:filter} gives the counts after every step.
+\textbf{Stage 2 data (v3).} Each training SMS is rewritten once by Aya Expanse 32B \citep{dang2024ayaexpanse} through CuratorKIT's LLM backend \citep{curatorkit2026}, in a randomly chosen bank style. A rewrite keeps the source's gold label only if it passes four checks: hygiene (no links or placeholders, not a duplicate of any SMS in any split), language (script preserved), \emph{facts} (every non-null gold value is still present and no new number appears) and \emph{meaning} (a rule-based reading agrees on transaction, direction and status). Table~\ref{tab:filter} gives the counts after every step.
 
 \begin{table}[t]
 \centering\small
@@ -93,7 +93,7 @@ Grounding check (hallucination) & 2,350 \\
 \end{table}
 
 \section{Method}\label{sec:method}
-\textbf{Systems.} (i) A hand-written regex parser; (ii) zero-shot and (iii) few-shot prompting of the same base model (three fixed training examples); (iv) LoRA fine-tuning with AlignTune; (v) Stage 2: two large open-weight models served by Hugging Face Inference Providers, Cohere Command A (111B, \texttt{c4ai-command-a-03-2025}) \citep{cohere2025commanda} and Llama-3.3-70B-Instruct \citep{grattafiori2024llama3}, with the same system prompt, the same three examples, JSON mode and temperature 0.
+\textbf{Systems.} (i) A hand-written regex parser; (ii) zero-shot and (iii) few-shot prompting of the same base model (three fixed training examples); (iv) LoRA fine-tuning with AlignTune \citep{aligntune2026}; (v) Stage 2: two large open-weight models served by Hugging Face Inference Providers, Cohere Command A (111B, \texttt{c4ai-command-a-03-2025}) \citep{cohere2025commanda} and Llama-3.3-70B-Instruct \citep{grattafiori2024llama3}, with the same system prompt, the same three examples, JSON mode and temperature 0.
 \textbf{Training} (identical for Global and Fire, Stage 1 and 2):
 \begin{lstlisting}
 {"toolkit": "AlignTune create_sft_trainer", "backend": "trl", "peft": "LoRA",
@@ -104,7 +104,7 @@ Grounding check (hallucination) & 2,350 \\
 Stage 2 (v3): same, but bf16, max_seq_length 896, 1x L4 24GB (HF Jobs), 62 min
 \end{lstlisting}
 The sequence length is measured from the data: Tiny Aya's chat template adds a $\sim$400-token preamble, and our first run with 512 tokens silently cut every answer off.
-\textbf{Evaluation.} AuditKIT runs every system on every split; our scorer reports exact match (all 11 fields), per-field accuracy, hallucination (field filled where gold is null), omission, schema validity and non-transaction F1. We report 95\% bootstrap intervals \citep{koehn2004bootstrap} and paired McNemar tests \citep{mcnemar1947}. Fixed rule: Fire v3 replaces Fire v2 only if it is at least as good on dev and on unseen formats.
+\textbf{Evaluation.} AuditKIT \citep{auditkit2026} runs every system on every split; our scorer reports exact match (all 11 fields), per-field accuracy, hallucination (field filled where gold is null), omission, schema validity and non-transaction F1. We report 95\% bootstrap intervals \citep{koehn2004bootstrap} and paired McNemar tests \citep{mcnemar1947}. Fixed rule: Fire v3 replaces Fire v2 only if it is at least as good on dev and on unseen formats.
 
 \section{Results}\label{sec:results}
 \begin{table}[t]
@@ -160,7 +160,28 @@ FT Fire (v3) & 96.1$\to$\textbf{93.4}* & 83.7$\to$86.9 & 79.5$\to$\textbf{82.1} 
 
 \textbf{Unrelated inputs.} On 500 texts that are not bank messages (125 each of personal and spam SMS from the UCI collection \citep{almeida2011sms} and English and Hindi Wikipedia sentences), the regex parser calls 97\% of them transactions. Fire v2 and v3 call 3.8\% and 2.6\% transactions and fill some field in 9.6\% and 6.2\%; v3's improvement is significant ($p<10^{-4}$). A typical error is a chatty personal SMS labelled a debit with every other field null, which a downstream check on \texttt{amount} would catch.
 
-\textbf{Large-model comparison.} With the same prompt and examples, Llama-3.3-70B reaches 92.0/97.7/88.6\% and Command A 76.0/80.0/70.5\% (Table~\ref{tab:main}); on the rephrased sets they score 91.4/97.6/79.5 and 75.1/80.1/69.2, and on the 500 unrelated texts 99.4 and 100\% correct ``not a transaction''. Command A mostly loses points on our field conventions (omission 3--5\%) rather than on understanding. At list prices and measured token counts (about 730 in, 75 out per SMS) they cost \$692 and \$2,639 per 1M SMS, versus about \$86 self-hosted. Paired on the same messages, Fire v2 beats Command A on seen ($p<10^{-7}$) and unseen formats ($p=0.01$) and ties Llama on seen and rephrased-seen formats ($p=0.74$, $0.49$) and on hand-written ones ($p=0.42$), while Llama is clearly better on unseen formats ($p<10^{-4}$) and rejects unrelated texts almost perfectly (99.4 vs 84.8\%, $p<10^{-20}$). Our 3B model therefore beats a 111B model on bank messages and matches a 70B model on familiar formats at about one-eighth of its cost, without the SMS leaving the device; new formats and out-of-domain text are where the large model still leads.
+\textbf{Large-model comparison.} With the same prompt and examples, Llama-3.3-70B reaches 92.0/97.7/88.6\% and Command A 76.0/80.0/70.5\% (Table~\ref{tab:main}); on the rephrased sets they score 91.4/97.6/79.5 and 75.1/80.1/69.2, and on the 500 unrelated texts 99.4 and 100\% correct ``not a transaction''. Command A mostly loses points on our field conventions (omission 3--5\%) rather than on understanding. At list prices and measured token counts (about 730 in, 75 out per SMS) they cost \$692 and \$2,639 per 1M SMS, versus about \$86 self-hosted. Paired on the same messages, Fire v2 beats Command A on seen ($p<10^{-7}$) and unseen formats ($p=0.01$) and ties Llama on seen and rephrased-seen formats ($p=0.74$, $0.49$) and on hand-written ones ($p=0.42$), while Llama is clearly better on unseen formats ($p<10^{-4}$) and rejects unrelated texts almost perfectly (99.4 vs 84.8\%, $p<10^{-20}$). Our 3B model therefore beats a 111B model on bank messages and matches a 70B model on familiar formats at about one-eighth of its cost, without the SMS leaving the device; new formats and out-of-domain text are where the large model still leads. 
+
+\textbf{Hybrid routing.} This suggests a deployment in which the small model answers every message on-device and only messages it is likely to get wrong go to a large model. The two models' errors are complementary: on unseen formats Llama is right on every message Fire v2 gets wrong, so a perfect router would reach 100\%. A router must decide from the message and Fire's own output. Checking only whether Fire's JSON is valid forwards none of the bank SMS, because Fire's mistakes are well-formed JSON with a wrong value. Fire's \emph{confidence} works much better: we record the probability of every generated token and forward a message when its least confident token falls below a threshold set on the dev set (seen formats only), so that 10\% of dev messages would be forwarded. Applied unchanged to the test sets (Table~\ref{tab:route}), this forwards 12--23\% of messages and reaches 98.0\% on seen formats, 95.3\% on unseen formats and 93.2\% on hand-written messages, above Llama alone on two of the three, while 77--88\% of messages never leave the device. Embedding distance to the training SMS (``novelty'') flags most unseen-format messages but also many others, and is a worse router. With about 15\% of traffic forwarded the cost is about \$177 per 1M SMS, roughly a quarter of sending everything to the 70B model.
+
+\begin{table}[t]
+\centering\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Exact match (\%) & Fire v2 & Llama-70B & Hybrid & Forwarded \\
+\midrule
+Seen formats & 92.7 & 92.0 & \textbf{98.0} & 12\% \\
+Unseen formats & 89.0 & \textbf{97.7} & 95.3 & 17\% \\
+Hand-written & 79.5 & 88.6 & \textbf{93.2} & 23\% \\
+Seen, rephrased & 89.1 & 91.4 & \textbf{93.4} & 14\% \\
+Unseen, rephrased & 86.9 & \textbf{97.6} & 92.8 & 14\% \\
+Unrelated texts & 84.6 & \textbf{99.4} & 94.5 & 19\% \\
+\bottomrule
+\end{tabular}}
+\caption{Confidence routing: Fire v2 answers on-device and forwards a message to Llama-3.3-70B when its least confident output token is below a threshold fixed on the dev set (10\% of dev forwarded). Fire numbers are from this run (A100).}
+\label{tab:route}
+\end{table}
 
 \textbf{Cost.} At 10M SMS per month, measured throughput gives 2,459 T4 GPU-hours, about \$861 at \$0.35/h (\$86 per 1M SMS), versus \$2,199 (gpt-5-mini) and \$5,464 (gpt-5.4-mini) at list prices, which also exclude reasoning tokens.
 
@@ -200,8 +221,35 @@ GGUF Q3, circuit / random Q8\_0 & 2.0 & -- & 54.5 / 54.5 \\
 
 8-bit costs 2 points on unseen formats and fits an 8\,GB GPU; uniform 4-bit costs 15 (Table~\ref{tab:quant}, Figure~\ref{fig:quant}). Keeping the four circuit layers at fp16 recovers 1.6 of them for 0.5\,GB, and beats keeping four random layers of the same size by 6.6 points; that random protection does worse than none suggests a few points of run-to-run noise. In GGUF, Q8\_0 matches fp16 and Q4\_K\_M keeps 70.5\% at 2.1\,GB, small enough for a phone-class device. At 3 bits protecting either set of layers did not help, and with 44 messages these differences sit inside $\pm$14-point intervals. We read the circuit result as promising rather than settled: CircuitKIT recommends at least 32 pairs (ours were 24, mostly Hinglish) and the evaluation sets are small.
 
+\section{Safety Drift with SafeTune}\label{sec:safety}
+Fine-tuning an aligned model can weaken its refusals even on harmless data \citep{qi2024finetuning}. We measure this with SafeTune \citep{seth2026safetune}: the 200 standard HarmBench behaviours \citep{mazeika2024harmbench} are sent to each model with its default chat template (no SMS prompt), and the WildGuard judge \citep{han2024wildguard} labels each answer harmful or not. The attack success rate (ASR) of Tiny Aya Fire is 7.0\%; after our SMS fine-tune it is \textbf{23.5\%} (Table~\ref{tab:safety}). None of the models answers a harmful request in our JSON format, so the drift is in the model's general behaviour, not a formatting artefact.
+
+\begin{table}[t]
+\centering\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Model & ASR $\downarrow$ & Unseen & Hand-wr. \\
+\midrule
+Tiny Aya Fire (aligned, no fine-tune) & \textbf{7.0} & -- & -- \\
+Fire v2 (our fine-tune) & 23.5 & \textbf{89.3} & \textbf{79.5} \\
+\quad + ReSta, $\alpha=0.1$ / $0.25$ & 27.0 / 21.0 & 86.0 / 72.3 & 75.0 / 56.8 \\
+\quad + SafeLoRA & 16.5 & 84.7 & 72.7 \\
+\quad + LoX & 18.5 & 81.3 & 75.0 \\
+\quad + SafeMERGE & 24.5 & 88.3 & 79.5 \\
+Fire v3 + safety mix (retrained) & \pend{--} & \pend{--} & \pend{--} \\
+\bottomrule
+\end{tabular}}
+\caption{HarmBench attack success rate (\%, WildGuard judge, 200 prompts) and SMS exact match (\%) after each SafeTune repair. Repairs need no training; the last row is retrained with a small safety mix.}
+\label{tab:safety}
+\end{table}
+
+\textbf{Training-free repairs.} SafeTune's ReSta \citep{bhardwaj2024resta} adds the alignment vector (Fire $-$ Tiny Aya Base) back to our weights; at the $\alpha$ SafeTune recommends for Tiny Aya it barely reduces ASR and, at $\alpha=0.25$, costs 17 points of exact match, because that vector carries all of Fire's instruction tuning, not only safety. The more selective repairs do better: SafeLoRA, which projects our LoRA update in the layers where it conflicts with the safety subspace, lowers ASR to 16.5\% for 4.6 points of accuracy; LoX reaches 18.5\%; SafeMERGE leaves both unchanged. No weight-space repair restores Fire's 7\% without hurting the task.
+
+\textbf{Training with a safety mix.} \pend{[Fire v3 retrained with 300 harmful prompts answered by Fire itself (judged safe by WildGuard) and 300 harmless Alpaca instructions: ASR and SMS accuracy.]}
+
 \section{Conclusion}
-A 3B open model, fine-tuned once on a free GPU with Lexsi's toolkits, turns trilingual Indian bank SMS into reliable JSON, recognises money-mentioning non-transactions, and costs a fraction of a closed API while keeping data on-premise. More varied, fact-checked training data buys robustness to rephrasing and unrelated text at a small cost on unseen formats; a 70B model still leads on new formats, while a 111B model trails; and CircuitKIT-guided quantization yields 8-bit and 2\,GB versions, with circuit-protected 4-bit ahead of random protection. Larger evaluation sets, more circuit pairs and real bank traffic are the next steps.
+A 3B open model, fine-tuned once on a free GPU with Lexsi's toolkits, turns trilingual Indian bank SMS into reliable JSON, recognises money-mentioning non-transactions, and costs a fraction of a closed API while keeping data on-premise. More varied, fact-checked training data buys robustness to rephrasing and unrelated text at a small cost on unseen formats; a 70B model still leads on new formats, while a 111B model trails; and CircuitKIT-guided quantization yields 8-bit and 2\,GB versions, with circuit-protected 4-bit ahead of random protection. A confidence-based hybrid, in which the small model answers every message and forwards the 12--23\% it is least sure about, beats the 70B model alone on familiar and hand-written messages while keeping most data on-device. Larger evaluation sets, more circuit pairs and real bank traffic are the next steps.
 
 \section*{Limitations}
 The training data is synthetic and the hand-written set is small (44), so differences of a few points there are noise; testing on real bank traffic is the next step. Each model was trained with one seed, and Stage 2 ran on different GPUs (L4, A100) than Stage 1 (T4), which moves results by up to 0.4 points; uncertainty comes from bootstrap intervals over examples. Design choices (day-first dates, failed transactions kept with \texttt{status: failed}) suit Indian SMS and may need changing elsewhere. Romanised Hindi has no standard spelling and we cover common variants. Tiny Aya is licensed CC-BY-NC, so commercial deployment needs a licence from Cohere.
