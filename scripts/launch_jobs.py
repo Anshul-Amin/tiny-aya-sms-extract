@@ -12,7 +12,6 @@ TOKEN = UserSecretsClient().get_secret("HF_TOKEN")
 REPO = "https://raw.githubusercontent.com/Anshul-Amin/tiny-aya-sms-extract/main/notebooks"
 RESULTS_REPO = "Meowniece/tiny-aya-sms-extract-v3-data"
 JOBS = [  # (notebook, flavor, timeout)
-    ("stage2_train_safe", "a100-large", "6h"),
     ("stage2_safety_v3", "a100-large", "4h"),
     ("stage2_router_v3", "l4x1", "2h"),
 ]
