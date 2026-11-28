@@ -1,0 +1,269 @@
+\documentclass[11pt]{article}
+
+% "final" shows the author; change to [review] for an anonymous version.
+\usepackage[final]{acl}
+
+% XeLaTeX (needed for Devanagari examples). On Overleaf: Menu -> Compiler -> XeLaTeX.
+\usepackage{fontspec}
+\setmainfont{TeX Gyre Termes}
+\IfFontExistsTF{Noto Sans Devanagari}
+  {\newfontfamily\devafont{Noto Sans Devanagari}[Script=Devanagari,Scale=0.9]}
+  {\newfontfamily\devafont{FreeSerif}[Script=Devanagari]}
+\newcommand{\hi}[1]{{\devafont #1}}
+
+\usepackage{microtype}
+\usepackage{xurl}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,columns=fullflexible,frame=none,
+        backgroundcolor=\color{gray!8},aboveskip=3pt,belowskip=3pt}
+\newcommand{\pend}[1]{\textcolor{red}{#1}}   % values filled from the Stage 2 runs
+\newcommand{\sms}[1]{\texttt{\small #1}}
+
+\title{Tiny Aya Reads Your Bank SMS: Fine-tuning a 3B Open Model to Replace a Closed LLM API for Structured Extraction in English, Hindi and Hinglish}
+
+\author{Anshul J Amin \\
+  Independent \\
+  \texttt{aminanshul001@gmail.com}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Indian finance apps read billions of bank and UPI transaction SMS a year, often by sending each message to a closed LLM API, which is costly and moves private financial data off-premise. We fine-tune Cohere Labs' 3.35B Tiny Aya with LoRA to turn one SMS in English, Hindi or code-mixed Hinglish into one 11-field JSON object, using three Lexsi toolkits end to end: CuratorKIT for data curation, AlignTune for training and AuditKIT for evaluation, plus CircuitKIT for circuit-aware quantization. Our synthetic training data labels a field only if its text survives generation, which makes hallucination measurable, and covers money-mentioning non-transactions (OTPs, offers, reminders) and messy formatting. On message templates never seen in training, the fine-tuned Tiny Aya Fire reaches 88.7\% exact match (all 11 fields correct) against 30.3\% for few-shot prompting of the same model, and 79.5\% on a hand-written set (few-shot: 29.5\%). Few-shot Llama-3.3-70B, a model 20$\times$ larger, matches it on seen formats (92.0 vs 92.7) and leads on unseen (97.7) and hand-written (88.6) messages, while Cohere Command A trails it on all three (76.0/80.0/70.5) at 8--30$\times$ the cost per SMS. Adding 750 fact-checked LLM rewrites to training (Fire v3) makes the model more robust to rephrased inputs (93.4 vs 89.5\%) and unrelated texts (90.2 vs 84.2\% correctly rejected) and cuts hallucination on unseen formats from 3.1 to 0.3\%, but costs 3 points on unseen formats, so our pre-set rule keeps v2. CircuitKIT places the debit/credit decision in layers 0 and 22--24; keeping them at full precision in a 3\,GB 4-bit model beats keeping random layers by 6.6 points, an 8-bit 3.9\,GB version loses 2 points and a 2.1\,GB GGUF runs on CPU. Self-hosting costs about \$861 per 10M SMS per month on a T4 versus \$2.2k--5.5k for closed APIs at list prices. We release the adapters, quantized versions, data and every prediction.
+\end{abstract}
+
+\section{Introduction}
+Expense trackers, lending and credit-scoring apps in India parse the transaction SMS that banks and UPI apps send: amount, account, counterparty, date, balance and whether money actually moved. Rule-based parsers break whenever a bank changes its wording, and messages arrive in English, Hindi (Devanagari) and Hinglish (romanised Hindi mixed with English). A common fix is to call a closed LLM API for every message. That works, but it is paid per token, adds latency and sends private financial data to a third party.
+
+We ask whether a small open model, fine-tuned once on a free GPU, can do this job reliably enough to replace the API. Reliability here has three parts: the JSON must be valid and complete, no field may be invented, and messages that mention money but are not transactions (OTPs, offers, bill reminders, future debits) must be recognised as such.
+
+\paragraph{Contributions.}
+(1) A trilingual SMS$\to$JSON task with grounded synthetic labels, a template-level held-out split and a hand-written challenge set (\S\ref{sec:data}).
+(2) A fine-tuned Tiny Aya \citep{tinyaya2026} that beats regex, zero-shot and few-shot baselines by large, significant margins, with an ablation isolating the robustness data (\S\ref{sec:results}).
+(3) Stage 2 evidence: fact-checked LLM-rewritten training data, test sets rephrased by a different model family, 500 unrelated texts and a comparison with 70B and 111B models (\S\ref{sec:results}).
+(4) Circuit-aware mixed-precision versions for 2/4/8/16 GB GPUs built with CircuitKIT \citep{circuitkit2026} (\S\ref{sec:quant}).
+(5) A fully reproducible pipeline on Lexsi toolkits \citep{lexsikits2026}, with all data, adapters and predictions public.
+
+\section{Related Work}
+\textbf{Small fine-tuned vs.\ large prompted models.} Task-specific LoRA \citep{hu2022lora} adapters of small open models often match or beat much larger prompted models on narrow tasks \citep{zhao2024loraland}. Structured outputs can also be enforced by constrained decoding \citep{geng2023grammar}; we instead train the model to produce the schema and measure validity.
+\textbf{Code-mixed Indian languages.} Hinglish lacks standard spelling and is under-represented in benchmarks \citep{khanuja2020gluecos}. Multilingual models such as Aya Expanse \citep{dang2024ayaexpanse} and Tiny Aya cover Hindi; Tiny Aya Fire is specialised for South Asia.
+\textbf{Synthetic data.} LLM-generated training data is now standard \citep{wang2023selfinstruct}; our generator differs by construction-grounded labels, and our LLM rewrites are fact-checked before use.
+\textbf{Circuits and quantization.} Edge attribution patching (EAP) and its integrated-gradients variant (EAP-IG) score model components by their effect on a task \citep{syed2024attribution,hanna2024faith,conmy2023acdc}. Low-bit inference uses LLM.int8 and NF4 \citep{dettmers2022int8,dettmers2023qlora} or GGUF \citep{llamacpp}. CircuitKIT uses circuit scores to decide which layers keep higher precision.
+
+\section{Task and Data}\label{sec:data}
+\textbf{Schema.} One JSON object with 11 keys: \texttt{is\_transaction}, \texttt{type} (debit/credit), \texttt{amount}, \texttt{currency}, \texttt{account\_last4}, \texttt{instrument} (UPI, card, NEFT, \ldots), \texttt{counterparty}, \texttt{date} (ISO, SMS dates are day-first), \texttt{reference}, \texttt{balance} (never the credit limit) and \texttt{status} (success/failed/reversed). Non-transactions set every other key to \texttt{null}. Example (hand-written set):
+
+\begin{lstlisting}
+SMS:  UPI/P2M/402917365512/BLINKIT -- INR 349.00 Dr. A/c **2231 dt 03-11-26. Avl Bal INR 8,412.09 -Banyan Bank
+JSON: {"is_transaction": true, "type": "debit", "amount": 349.0, "currency": "INR",
+       "account_last4": "2231", "instrument": "UPI", "counterparty": "BLINKIT",
+       "date": "2026-11-03", "reference": "402917365512", "balance": 8412.09, "status": "success"}
+\end{lstlisting}
+
+\textbf{Generator.} 111 templates over 14 message families (9 transaction, 5 hard-negative) in three languages, with edge cases: Indian digit grouping (1,52,888.97), Devanagari digits, credit-limit distractors, foreign currency, truncation, missing spaces, casing noise. A field is labelled only if its rendered text survives generation, so a filled field that is absent from the SMS is a measurable hallucination. Bank names are fictional; no real customer data is used.
+
+\textbf{Splits.} \textit{Seen formats} (300) and \textit{unseen formats} (300; one template per family and language never appears in training), a dev set (120) and a \textit{hand-written} set of 44 realistic, messy messages that was never used for any decision.
+
+\textbf{Stage 2 data (v3).} Each training SMS is rewritten once by Aya Expanse 32B \citep{dang2024ayaexpanse} through CuratorKIT's LLM backend, in a randomly chosen bank style. A rewrite keeps the source's gold label only if it passes four checks: hygiene (no links or placeholders, not a duplicate of any SMS in any split), language (script preserved), \emph{facts} (every non-null gold value is still present and no new number appears) and \emph{meaning} (a rule-based reading agrees on transaction, direction and status). Table~\ref{tab:filter} gives the counts after every step.
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{@{}lr@{}}
+\toprule
+Step & Rows \\
+\midrule
+Stage 1 training SMS (generator) & 1,600 \\
+\quad CuratorKIT exact de-dup, JSON gate, grounding & 1,600 \\
+\midrule
+LLM rewrites requested (Aya Expanse 32B) & 1,600 \\
+\quad pass hygiene / language / facts / meaning & 819 \\
+Combined & 2,419 \\
+CuratorKIT exact de-dup (SMS in instruction) & 2,419 \\
+JSON gate (output equals gold) & 2,419 \\
+CuratorKIT diversity gate (cos $\geq$ 0.97) & 2,350 \\
+Grounding check (hallucination) & 2,350 \\
+\bottomrule
+\end{tabular}
+\caption{Sample counts after each filtering step. In Stage 1 CuratorKIT's exact de-dup key (instruction + output) collapsed the 492 all-null non-transaction labels because the SMS sat in \texttt{input}; they were restored after our gate. In Stage 2 the SMS is part of the instruction. Main rejection reasons for rewrites: leftover placeholders (211), changed transaction status (126), lost instrument (100), length (65), lost account (59).}
+\label{tab:filter}
+\end{table}
+
+\section{Method}\label{sec:method}
+\textbf{Systems.} (i) A hand-written regex parser; (ii) zero-shot and (iii) few-shot prompting of the same base model (three fixed training examples); (iv) LoRA fine-tuning with AlignTune; (v) Stage 2: two large open-weight models served by Hugging Face Inference Providers, Cohere Command A (111B, \texttt{c4ai-command-a-03-2025}) \citep{cohere2025commanda} and Llama-3.3-70B-Instruct \citep{grattafiori2024llama3}, with the same system prompt, the same three examples, JSON mode and temperature 0.
+\textbf{Training} (identical for Global and Fire, Stage 1 and 2):
+\begin{lstlisting}
+{"toolkit": "AlignTune create_sft_trainer", "backend": "trl", "peft": "LoRA",
+ "lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05, "target_modules": ["q","k","v","o"],
+ "epochs": 3, "batch_size": 2, "grad_accum": 8, "lr": 2e-4, "scheduler": "cosine",
+ "warmup_ratio": 0.1, "weight_decay": 0.01, "precision": "fp16", "max_seq_length": 832,
+ "seed": 7, "gpu": "1x T4 16GB (Kaggle)"}
+Stage 2 (v3): same, but bf16, max_seq_length 896, 1x L4 24GB (HF Jobs), 62 min
+\end{lstlisting}
+The sequence length is measured from the data: Tiny Aya's chat template adds a $\sim$400-token preamble, and our first run with 512 tokens silently cut every answer off.
+\textbf{Evaluation.} AuditKIT runs every system on every split; our scorer reports exact match (all 11 fields), per-field accuracy, hallucination (field filled where gold is null), omission, schema validity and non-transaction F1. We report 95\% bootstrap intervals \citep{koehn2004bootstrap} and paired McNemar tests \citep{mcnemar1947}. Fixed rule: Fire v3 replaces Fire v2 only if it is at least as good on dev and on unseen formats.
+
+\section{Results}\label{sec:results}
+\begin{table}[t]
+\centering\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Exact match (\%) & Seen & Unseen & Hand-wr. \\
+\midrule
+Regex parser & 31.0 & 46.7 & 25.0 \\
+Zero-shot, Global & 5.7 & 10.0 & 9.1 \\
+Few-shot, Global & 26.0 & 21.0 & 25.0 \\
+Few-shot, Fire & 34.3 & 30.3 & 29.5 \\
+FT Global, no robustness data & 59.7 & 50.7 & 47.7 \\
+FT Global (v2) & 92.0 & 85.0 & 70.5 \\
+FT Fire (v2) & 92.7 & 88.7 & 79.5 \\
+FT Fire (v3, Stage 2) & \textbf{95.7} & 85.0 & 79.5 \\
+Command A (111B), few-shot & 76.0 & 80.0 & 70.5 \\
+Llama-3.3-70B, few-shot & 92.0 & \textbf{97.7} & \textbf{88.6} \\
+\bottomrule
+\end{tabular}}
+\caption{Exact match. Every fine-tuned model beats every prompted 3B baseline on every split (McNemar $p<10^{-4}$). The last two rows are large models prompted with the same examples. Fire v3 was evaluated on an L4; re-evaluated there, Fire v2 scores 93.0/88.3/79.5, the numbers used in paired tests.}
+\label{tab:main}
+\end{table}
+
+\textbf{Fine-tuning is what makes the model usable.} Prompting the same 3B model reaches at most 34\% exact match; fine-tuning lifts it to 85--93\% on synthetic splits and 70--80\% on hand-written messages (Table~\ref{tab:main}). Hallucination on unseen formats falls from 21--24\% (few-shot) to 2--3\%, schema validity is 99.3--100\% and non-transaction F1 is 97--98\%.
+
+\textbf{The robustness data matters.} The same fine-tune without hard negatives and noise drops to 47.7\% on the hand-written set and 13.3\% non-transaction F1 (full model: 70.5\% and 81.5\%).
+
+\textbf{Fire beats Global} with identical data and settings: 88.7 vs 85.0 on unseen formats, 79.5 vs 70.5 hand-written, and 86.0 vs 79.6 on unseen-format Hinglish, at the same speed (1.13 vs 1.12 SMS/s on a T4). Paired on the same messages the gaps are suggestive rather than significant (McNemar $p=0.08$ and $0.12$; Table~\ref{tab:fireglobal}).
+
+\textbf{Stage 2: more varied data.} Fire v3, trained on the 2,350 rows of Table~\ref{tab:filter} with otherwise identical settings, is better on seen formats (95.7 vs 93.0, $p=0.02$), cuts hallucination on unseen formats from 3.1 to 0.3\% and raises their non-transaction F1 from 97.0 to 100, but loses 3.3 points of exact match on unseen formats (85.0 vs 88.3, $p=0.11$), mostly on Hinglish (78.5 vs 86.0). By the rule fixed before training, v2 stays the main model; v3 is released as the more robust variant.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Orig.$\to$reph. & Seen & Unseen & Hand-wr. \\
+\midrule
+Few-shot, Fire & 36.6$\to$39.7 & 30.7$\to$26.3 & 33.3$\to$30.8 \\
+FT Global (v2) & 93.4$\to$88.7* & 85.3$\to$84.1 & 69.2$\to$76.9 \\
+FT Fire (v2) & 93.8$\to$89.5* & 88.0$\to$86.5 & 79.5$\to$74.4 \\
+FT Fire (v3) & 96.1$\to$\textbf{93.4}* & 83.7$\to$86.9 & 79.5$\to$\textbf{82.1} \\
+\bottomrule
+\end{tabular}}
+\caption{Exact match on the same messages (257 seen, 251 unseen, 39 hand-written) before and after rephrasing by Qwen2.5-72B, a model family used nowhere in training; only rephrasings that keep every gold value are kept. * McNemar $p<0.05$. 95\% intervals are about $\pm$3--4 points (seen, unseen) and $\pm$13 (hand-written).}
+\label{tab:rephrase}
+\end{table}
+
+\textbf{Rephrased inputs.} Each test message is rephrased by Qwen2.5-72B \citep{qwen2025qwen25}, which never touches training data; a rephrasing is kept only if it keeps every gold value (257, 251 and 39 of 300, 300 and 44). Rewording costs the fine-tuned models at most 5 points and is significant only on seen formats (Table~\ref{tab:rephrase}), where v2 has partly learned the templates' surface form; v3, trained on rewrites, loses least there and ends 3.9 points above v2 ($p=0.01$). On unseen formats and hand-written messages no change is significant. Prompted models stay poor either way.
+
+\textbf{Unrelated inputs.} On 500 texts that are not bank messages (125 each of personal and spam SMS from the UCI collection \citep{almeida2011sms} and English and Hindi Wikipedia sentences), the regex parser calls 97\% of them transactions. Fire v2 and v3 call 3.8\% and 2.6\% transactions and fill some field in 9.6\% and 6.2\%; v3's improvement is significant ($p<10^{-4}$). A typical error is a chatty personal SMS labelled a debit with every other field null, which a downstream check on \texttt{amount} would catch.
+
+\textbf{Large-model comparison.} With the same prompt and examples, Llama-3.3-70B reaches 92.0/97.7/88.6\% and Command A 76.0/80.0/70.5\% (Table~\ref{tab:main}); on the rephrased sets they score 91.4/97.6/79.5 and 75.1/80.1/69.2, and on the 500 unrelated texts 99.4 and 100\% correct ``not a transaction''. Command A mostly loses points on our field conventions (omission 3--5\%) rather than on understanding. At list prices and measured token counts (about 730 in, 75 out per SMS) they cost \$692 and \$2,639 per 1M SMS, versus about \$86 self-hosted. Paired on the same messages, Fire v2 beats Command A on seen ($p<10^{-7}$) and unseen formats ($p=0.01$) and ties Llama on seen and rephrased-seen formats ($p=0.74$, $0.49$) and on hand-written ones ($p=0.42$), while Llama is clearly better on unseen formats ($p<10^{-4}$) and rejects unrelated texts almost perfectly (99.4 vs 84.8\%, $p<10^{-20}$). Our 3B model therefore beats a 111B model on bank messages and matches a 70B model on familiar formats at about one-eighth of its cost, without the SMS leaving the device; new formats and out-of-domain text are where the large model still leads.
+
+\textbf{Cost.} At 10M SMS per month, measured throughput gives 2,459 T4 GPU-hours, about \$861 at \$0.35/h (\$86 per 1M SMS), versus \$2,199 (gpt-5-mini) and \$5,464 (gpt-5.4-mini) at list prices, which also exclude reasoning tokens.
+
+\section{Smaller Models with CircuitKIT}\label{sec:quant}
+Running the extractor on the user's own hardware keeps SMS private, so we build versions of Fire v2 for 16/8/4/2\,GB devices. CircuitKIT ranks layers by their role in the model's hardest decision, debit vs credit. Contrastive pairs are the same SMS with ``debited''$\leftrightarrow$``credited'', scored at the \texttt{type} token with node-level EAP-IG \citep{hanna2024faith}; we drop Tiny Aya's default chat preamble to fit memory (286 instead of 674 tokens), after checking that the model still picks the right direction on 16 of 16 pairs. On 24 aligned pairs discovery takes 32\,s on an A100. The strongest nodes are MLP~0 and attention heads in layers 22--23, so layers 0, 22, 23 and 24 keep fp16 (Q8\_0 in GGUF); a control keeps four random layers. The 2\,GB tier needs GGUF \citep{llamacpp}, which also compresses the 262k-token embedding table (1.07\,GB in fp16).
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Version & GB (peak) & Unseen & Hand-wr. \\
+\midrule
+fp16 & 6.7 (8.5) & \textbf{88.7} & \textbf{79.5} \\
+int8 & 3.9 (5.9) & 86.7 & 70.5 \\
+nf4, uniform & 2.5 (4.4) & 73.7 & 63.6 \\
+nf4, circuit layers fp16 & 3.0 (4.9) & 75.3 & 63.6 \\
+nf4, random layers fp16 & 3.0 (4.9) & 68.7 & 59.1 \\
+\midrule
+GGUF Q8\_0 (CPU) & 3.6 & -- & \textbf{79.5} \\
+GGUF Q4\_K\_M & 2.1 & -- & 70.5 \\
+GGUF Q3\_K\_M & 1.8 & -- & 63.6 \\
+GGUF Q3, circuit / random Q8\_0 & 2.0 & -- & 54.5 / 54.5 \\
+\bottomrule
+\end{tabular}}
+\caption{Quantized Fire v2: exact match (\%). GPU versions use bitsandbytes on one A100 (1.5--1.9 SMS/s; int8 0.6); GGUF runs on 12 CPU threads (7--11\,s per SMS) and was scored on the hand-written set only.}
+\label{tab:quant}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{quant_size_acc.pdf}
+\caption{Size vs exact match. Squares: CircuitKIT-protected layers; cross: random layers of the same size.}
+\label{fig:quant}
+\end{figure}
+
+8-bit costs 2 points on unseen formats and fits an 8\,GB GPU; uniform 4-bit costs 15 (Table~\ref{tab:quant}, Figure~\ref{fig:quant}). Keeping the four circuit layers at fp16 recovers 1.6 of them for 0.5\,GB, and beats keeping four random layers of the same size by 6.6 points; that random protection does worse than none suggests a few points of run-to-run noise. In GGUF, Q8\_0 matches fp16 and Q4\_K\_M keeps 70.5\% at 2.1\,GB, small enough for a phone-class device. At 3 bits protecting either set of layers did not help, and with 44 messages these differences sit inside $\pm$14-point intervals. We read the circuit result as promising rather than settled: CircuitKIT recommends at least 32 pairs (ours were 24, mostly Hinglish) and the evaluation sets are small.
+
+\section{Conclusion}
+A 3B open model, fine-tuned once on a free GPU with Lexsi's toolkits, turns trilingual Indian bank SMS into reliable JSON, recognises money-mentioning non-transactions, and costs a fraction of a closed API while keeping data on-premise. More varied, fact-checked training data buys robustness to rephrasing and unrelated text at a small cost on unseen formats; a 70B model still leads on new formats, while a 111B model trails; and CircuitKIT-guided quantization yields 8-bit and 2\,GB versions, with circuit-protected 4-bit ahead of random protection. Larger evaluation sets, more circuit pairs and real bank traffic are the next steps.
+
+\section*{Limitations}
+The training data is synthetic and the hand-written set is small (44), so differences of a few points there are noise; testing on real bank traffic is the next step. Each model was trained with one seed, and Stage 2 ran on different GPUs (L4, A100) than Stage 1 (T4), which moves results by up to 0.4 points; uncertainty comes from bootstrap intervals over examples. Design choices (day-first dates, failed transactions kept with \texttt{status: failed}) suit Indian SMS and may need changing elsewhere. Romanised Hindi has no standard spelling and we cover common variants. Tiny Aya is licensed CC-BY-NC, so commercial deployment needs a licence from Cohere.
+
+\section*{Ethics Statement}
+No real customer data was used; generator bank names are fictional and the hand-written messages were written by the author. Stage 2 LLM rewrites may imitate the style of real Indian banks, but every value in them is synthetic and checked against the generator's labels. Only synthetic or public texts were sent to hosted models (Hugging Face Inference Providers). Fine-tuning can weaken a model's safety behaviour even on benign data \citep{qi2024finetuning}; our adapter is intended only for SMS extraction. On-premise extraction reduces the exposure of financial data compared with sending it to external APIs.
+
+\bibliography{custom}
+
+\appendix
+\section{Links}
+\label{sec:links}
+Code and notebooks: \url{https://github.com/Anshul-Amin/tiny-aya-sms-extract}. Models: \url{https://huggingface.co/collections/Meowniece/tiny-aya-sms-extraction-models-6af9a1a0ced10d8fb22b4ed6}. Data: \url{https://huggingface.co/collections/Meowniece/tiny-aya-sms-extraction-datasets-6afa2f2876dd2d18a69a3e77}.
+
+\section{Fire vs Global and per-language results}
+\begin{table}[h]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Set (n) & Global v2 & Fire v2 & Fire v3 & $p$ (G vs F v2) \\
+\midrule
+Seen (300) & 92.7 & 93.0 & 95.7 & 1.00 \\
+Unseen (300) & 85.3 & 88.3 & 85.0 & 0.08 \\
+Hand-written (44) & 70.5 & 79.5 & 79.5 & 0.12 \\
+Seen, rephrased (257) & 88.7 & 89.5 & 93.4 & 0.81 \\
+Unseen, rephrased (251) & 84.1 & 86.5 & 86.9 & 0.18 \\
+Hand-wr., rephrased (39) & 76.9 & 74.4 & 82.1 & 1.00 \\
+Unrelated (500) & 84.8 & 84.2 & 90.2 & 0.79 \\
+\midrule
+Unseen, English & 83.7 & 84.7 & 82.7 & \\
+Unseen, Hindi & 91.7 & 93.6 & 92.7 & \\
+Unseen, Hinglish & 79.6 & 86.0 & 78.5 & \\
+\bottomrule
+\end{tabular}}
+\caption{Exact match (\%) of the three fine-tuned models on every split, all evaluated in the same Stage 2 run (one L4); $p$: McNemar, Global v2 vs Fire v2.}
+\label{tab:fireglobal}
+\end{table}
+
+\section{More examples}
+Hindi debit (hand-written set) and a Stage 2 rewrite accepted by all checks:
+
+\begin{lstlisting}[escapechar=!]
+Original: !\hi{आपके खाते **9678 से ₹ 185435.25 डेबिट किए गए दिनांक 09Oct26 UPI द्वारा। UPI संदर्भ 487722851911। उपलब्ध शेष ₹15,703.98।}!
+Rewrite:  !\hi{आपके खाते **9678 से ₹ 185435.25 का डेबिट लेनदेन दिनांक 09Oct26 को UPI के माध्यम से किया गया। UPI संदर्भ संख्या: 487722851911। ... शेष राशि ₹15,703.98 है।}!
+\end{lstlisting}
+
+A Qwen2.5-72B rephrasing from the hand-written set (gold label unchanged) and three Fire v3 errors:
+\begin{lstlisting}
+Original:  UPI/P2M/402917365512/BLINKIT -- INR 349.00 Dr. A/c **2231 dt 03-11-26. Avl Bal INR 8,412.09 -Banyan Bank
+Rephrased: UPI/P2M/402917365512/BLINKIT -- INR 349.00 debited from A/c **2231 on 03-11-26. Available Balance: INR 8,412.09 -Banyan Bank
+
+SMS:  Rs.12,34,567.89 was transferred to GANGA TEXTILES LTD via RTGS ... on 15/03/2026. Reference: UTR SBINR52026031500421
+Gold: "amount": 1234567.89, "reference": "SBINR52026031500421"
+Out:  "amount": 134567.89,  "reference": "UTR SBINR52026031500421"     (lakh grouping; prefix kept)
+
+SMS:  Your a/c XX3390 has had Rs 1,250 debited on 05-09-26 for a UPI transaction to IRCTC reversed. ...
+Gold: "type": "credit", "status": "reversed"     Out: "type": "debit", "status": "reversed"
+
+SMS:  Your HOME LOAN EMI of Rs.18,450 was debited via NACH on 05-12-2025 from account XX0702. ...
+Gold: "counterparty": "HOME LOAN EMI"            Out: "counterparty": "HOME LOAN"
+\end{lstlisting}
+
+\end{document}

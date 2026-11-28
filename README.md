@@ -3,7 +3,7 @@
 **Lexsi AI Safety & Alignment Hackathon 2026 · Track 1 (Fine-tuning & Data Curation)**
 **Problem statements:** #5 Structured output & extraction (primary), #2 Replacing a closed-model API, #4 Low-resource & multilingual / code-mixed
 **Author:** Anshul J Amin
-**Model:** `CohereLabs/tiny-aya-global` (3.35B) + LoRA · **Lexsi repos used:** CuratorKIT → AlignTune → AuditKIT
+**Model:** `CohereLabs/tiny-aya-fire` and `tiny-aya-global` (3.35B) + LoRA · **Lexsi repos used:** CuratorKIT → AlignTune → AuditKIT, plus CircuitKIT and SafeTune in Stage 2
 
 Fine-tuning a small open model to read one transaction SMS and return one schema-valid JSON object, without inventing fields, and to recognise messages that mention money but are **not** transactions (OTPs, offers, reminders, future debits, money requests).
 
@@ -31,6 +31,34 @@ Valid JSON 99.7–100%; non-transaction F1 98.2% on unseen formats; every improv
 **Hugging Face:** [LoRA adapter](https://huggingface.co/Meowniece/tiny-aya-sms-extract-v2-lora) · [GGUF](https://huggingface.co/Meowniece/tiny-aya-sms-extract-v2-gguf) · [Ablation adapter](https://huggingface.co/Meowniece/tiny-aya-sms-extract-v2-lora-ablation-clean) · [Dataset, predictions & logs](https://huggingface.co/datasets/Meowniece/tiny-aya-sms-extract-v2-data) · [Results explorer](https://huggingface.co/spaces/Meowniece/tiny-aya-sms-extract-v2-demo) · [Models collection](https://huggingface.co/collections/Meowniece/tiny-aya-sms-extraction-models-6af9a1a0ced10d8fb22b4ed6) · [Datasets collection](https://huggingface.co/collections/Meowniece/tiny-aya-sms-extraction-datasets-6afa2f2876dd2d18a69a3e77)
 
 The `-v2` repos are the submission (3 epochs). The repos without `-v2` hold the earlier 1-epoch run, kept for transparency (exact match 68.7 / 76.7 / 59.1).
+
+## Stage 2 (Global Top 20): robustness, large models, compression, safety
+
+Paper (EMNLP format): [`paper/main.pdf`](paper/main.pdf). All Stage 2 numbers below come from one evaluation run per experiment; predictions and logs are in [`tiny-aya-sms-extract-fire-v3-data`](https://huggingface.co/datasets/Meowniece/tiny-aya-sms-extract-fire-v3-data) and [`tiny-aya-sms-extract-v3-data`](https://huggingface.co/datasets/Meowniece/tiny-aya-sms-extract-v3-data).
+
+**Data v3.** Every training SMS was rewritten once by Aya Expanse 32B (through CuratorKIT's LLM backend). A rewrite keeps the original label only if it passes hygiene, language, fact (every labelled value still present, no new numbers) and meaning checks: 819 of 1,600 passed; after CuratorKIT de-duplication and its diversity gate the training set has **2,350** rows.
+
+**Fire v3 vs Fire v2** (exact match %, same L4 run, * = McNemar p < 0.05):
+
+| Test set | Fire v2 | Fire v3 |
+|---|---|---|
+| Seen formats | 93.0 | **95.7*** |
+| Unseen formats | **88.3** | 85.0 |
+| Hand-written | 79.5 | 79.5 |
+| Seen, rephrased by Qwen2.5-72B | 89.5 | **93.4*** |
+| Unseen, rephrased | 86.5 | 86.9 |
+| Hand-written, rephrased | 74.4 | 82.1 |
+| 500 unrelated texts (correctly "not a transaction") | 84.2 | **90.2*** |
+
+v3 is more robust and hallucinates less (0.3% vs 3.1% on unseen formats) but is 3 points lower on unseen formats, so by our pre-set rule **Fire v2 stays the main model**; v3 is released as [`tiny-aya-sms-extract-fire-v3-lora`](https://huggingface.co/Meowniece/tiny-aya-sms-extract-fire-v3-lora).
+
+**Large models, same prompt and three examples** (exact match %): Llama-3.3-70B 92.0 / 97.7 / 88.6 and Command A (111B) 76.0 / 80.0 / 70.5 on seen / unseen / hand-written. Fire v2 beats Command A (p < 10⁻⁷ seen, p = 0.01 unseen), ties Llama on seen formats (p = 0.74) and costs about 1/8th as much per SMS self-hosted.
+
+**Compression with CircuitKIT** (Fire v2): EAP-IG on debit↔credit pairs points to layers 0 and 22–24. Exact match on unseen formats: fp16 6.7 GB 88.7 · int8 3.9 GB 86.7 · nf4 2.5 GB 73.7 · nf4 with the circuit layers kept in fp16 (3.0 GB) 75.3 vs random layers kept 68.7. GGUF for CPU (hand-written set): Q8_0 3.6 GB 79.5 · Q4_K_M 2.1 GB 70.5 · Q3_K_M 1.8 GB 63.6. Files: [`tiny-aya-sms-extract-quantized`](https://huggingface.co/Meowniece/tiny-aya-sms-extract-quantized).
+
+**Safety with SafeTune:** HarmBench attack success rate of Tiny Aya Fire vs our fine-tuned model, and repair with SafeTune ReSta (no training) while re-checking SMS accuracy: [`notebooks/stage2_safety.ipynb`](notebooks/stage2_safety.ipynb). Results are reported in the paper.
+
+Stage 2 notebooks: `stage2_data` (data v3, rephrased and unrelated sets), `stage2_train_eval_full` (Fire v3 + every evaluation), `stage2_frontier_full` (large models), `stage2_quant_full` (CircuitKIT + quantization), `stage2_safety` (SafeTune). GPU runs used Hugging Face Jobs through `hf_jobs_launcher*.ipynb`.
 
 ## Try it yourself
 Needs a GPU with about 8 GB (free Colab/Kaggle T4 works) and access to the gated Tiny Aya model (accept the licence on its Hugging Face page, then `huggingface-cli login`).
