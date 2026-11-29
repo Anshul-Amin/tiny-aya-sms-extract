@@ -14,6 +14,18 @@
 \usepackage{microtype}
 \usepackage{xurl}
 \usepackage{graphicx}
+\usepackage{tikz}
+% small monochrome link icons for the title block
+\newcommand{\icodb}{\tikz[baseline=-0.5ex,x=1ex,y=1ex]{%
+ \fill (0,-0.2) rectangle (1.3,1.3); \fill (0.65,1.3) ellipse (0.65 and 0.25); \fill (0.65,-0.2) ellipse (0.65 and 0.25);
+ \draw[white,line width=0.1ex] (0,0.8) arc (180:360:0.65 and 0.22); \draw[white,line width=0.1ex] (0,0.3) arc (180:360:0.65 and 0.22);}}
+\newcommand{\icocube}{\tikz[baseline=-0.5ex,x=1ex,y=1ex]{%
+ \fill (0.7,1.5)--(1.4,1.15)--(0.7,0.8)--(0,1.15)--cycle;
+ \fill (0,1.0)--(0.62,0.68)--(0.62,-0.1)--(0,0.23)--cycle;
+ \fill (1.4,1.0)--(0.78,0.68)--(0.78,-0.1)--(1.4,0.23)--cycle;}}
+\newcommand{\icocode}{\tikz[baseline=-0.5ex,x=1ex,y=1ex,line width=0.17ex,line cap=round,line join=round]{%
+ \draw (0.45,1.3)--(0,0.6)--(0.45,-0.1); \draw (1.45,1.3)--(1.9,0.6)--(1.45,-0.1); \draw (1.15,1.4)--(0.75,-0.2);}}
+
 \usepackage{booktabs}
 \usepackage{multirow}
 \usepackage{xcolor}
@@ -25,9 +37,14 @@
 
 \title{Tiny Aya Reads Your Bank SMS: Fine-tuning a 3B Open Model to Replace a Closed LLM API for Structured Extraction in English, Hindi and Hinglish}
 
-\author{Anshul J Amin \\
-  Independent \\
-  \texttt{aminanshul001@gmail.com}}
+\author{
+ \textbf{Anshul J Amin} \\
+ Independent \\
+ \texttt{aminanshul001@gmail.com} \\ \\
+ {\icodb\hspace{0.4em}\href{https://huggingface.co/collections/Meowniece/tiny-aya-sms-extraction-datasets-6afa2f2876dd2d18a69a3e77}{Datasets}\hspace{1.2em}%
+  \icocube\hspace{0.4em}\href{https://huggingface.co/collections/Meowniece/tiny-aya-sms-extraction-models-6af9a1a0ced10d8fb22b4ed6}{Models}\hspace{1.2em}%
+  \icocode\hspace{0.4em}\href{https://github.com/Anshul-Amin/tiny-aya-sms-extract}{Code}}
+}
 
 \begin{document}
 \maketitle
