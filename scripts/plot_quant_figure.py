@@ -32,6 +32,9 @@ a.set_xlim(7.4, 2.0); a.set_ylim(65, 92)
 a.set_xticks([6.7, 3.9, 2.5]); a.set_yticks([65, 70, 75, 80, 85, 90])
 a.set_xlabel("Model size (GB)"); a.set_ylabel("Exact match (%)")
 a.grid(axis="y", color="#dddddd", lw=0.4); a.set_axisbelow(True)
+a.text(0.04, 0.40, "fp16 = 16-bit (full)\nint8 = 8-bit\nnf4 = 4-bit",
+       transform=a.transAxes, ha="left", va="bottom", fontsize=6.3, linespacing=1.3,
+       bbox=dict(boxstyle="square,pad=0.35", fc="white", ec="#bbbbbb", lw=0.5))
 a.text(0.5, -0.42, "(a)", transform=a.transAxes, ha="center", fontsize=8)
 
 # (b) nf4 model: which four layers are kept in fp16
