@@ -215,7 +215,7 @@ GGUF Q3, circuit / random Q8\_0 & 2.0 & -- & 54.5 / 54.5 \\
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{quant_size_acc.pdf}
-\caption{Quantized Fire v2 on unseen formats (300 SMS, GPU). (a) Exact match as the model shrinks. (b) In the 4-bit model, keeping the four CircuitKIT layers at 16-bit beats keeping four random layers by 6.6 points. CPU (GGUF) versions are in Table~\ref{tab:quant}.}
+\caption{Quantized Fire v2, exact match on unseen formats (300 SMS, GPU). (a) Accuracy vs model size. (b) nf4 model with four layers kept in fp16: CircuitKIT-selected layers beat random layers by 6.6 points. CPU (GGUF) results are in Table~\ref{tab:quant}.}
 \label{fig:quant}
 \end{figure}
 
